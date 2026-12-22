@@ -16,7 +16,7 @@ Linux system.
 ## How it works (short)
 
 1. Amiberry boots the `Potion1 Softmod.hdf` disk image with `native_code=true`
-   and `allow_host_run=true` (see `amiga/Potion1 Softmod.cfg`).
+   (see `amiga/Potion1 Softmod.cfg`).
 2. The boot script runs **`term`** (the 68k loader): it copies the payload to
    `TMP:` (→ `/tmp`), opens a RAW: window, loads the payload via
    `uaenative.library`, and bridges the window to a native `/bin/sh`.
