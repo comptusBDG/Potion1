@@ -1,7 +1,7 @@
 # amiga/ - Amiberry disk image and config
 
 - `Potion1 Softmod.cfg` - Amiberry config overlay. Key settings:
-  `native_code=true`, `amiberry.allow_host_run=true`, GUI on **F9**
+  `native_code=true`, GUI on **F9**
   (the built-in A1200 keyboard has F1-F10 only), and the host mount
   `TMP: -> /tmp` the loader uses. See `docs/06_...txt`.
 - `Potion1 Softmod.hdf` - bootable 4 MB FFS image (volume "PotionBoot").
