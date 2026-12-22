@@ -16,9 +16,6 @@ THE KEYS THAT MAKE THE MOD WORK
       Enables the uaenative native-plugin gate. Without it, the payload .so is
       never dlopen'd. This is THE switch that allows native code at all.
 
-  amiberry.allow_host_run=true
-      Allows host-side execution. Set for parity with the native-code path.
-
   default_open_gui_key=F9
   amiberry.open_gui=F9
       Remap the Amiberry GUI hotkey to F9. The default is F12, but the built-in
