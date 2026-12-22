@@ -7,6 +7,8 @@ loader opens a console window and, through `uaenative.library`, loads a native
 `.so` payload that hands you an interactive **root shell** on the underlying
 Linux system.
 
+**See it in action:** https://www.youtube.com/shorts/GuSP7ZP-mIE - Potion1 running native code on real hardware.
+
 > THE A1200 is an Allwinner H6 board (4× Cortex‑A53, Mali‑T720, 512 MB RAM)
 > running Linux 3.10.65 (aarch64 kernel, armhf userland) with Amiberry‑Lite as
 > the front-end. Potion1 turns that into a general-purpose native Linux target.
