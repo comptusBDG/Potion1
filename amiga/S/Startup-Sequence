@@ -1,0 +1,14 @@
+Echo " "
+Echo "  POTION1 - The A1200 host Linux terminal"
+Echo " "
+Echo "  STEP 1: press  F9  ->  Paths"
+Echo "  The 'Plugins path' field shows the default:"
+Echo "      /usr/share/amiberry/plugins/"
+Echo "  Delete that, and type instead:   /tmp"
+Echo "  Press OK, then Resume to come back here."
+Echo " "
+Echo "  Then press ENTER to drop into a ROOT Linux shell."
+Echo " "
+SYS:waitkey
+Echo " "
+SYS:term

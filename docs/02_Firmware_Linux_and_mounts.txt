@@ -1,0 +1,188 @@
+================================================================
+  THE A1200 - PART 2: THE CONSOLE FIRMWARE, ITS LINUX AND MOUNTS
+  (knowledge note; as of 2026-12-19)
+================================================================
+
+1. FIRMWARE OVERVIEW
+--------------------
+- Firmware: 1.0.0 "boson" (Retro Games Ltd), based on the Allwinner H6 BSP.
+- FIRMWARE COMPATIBILITY: the findings here were established on firmware 1.0.0,
+  and the softmod is also CONFIRMED working on 1.0.3. It is NOT yet verified on
+  1.0.5 as of this document's date (22 December 2026).
+- Emulator: Amiberry-Lite 5.8.10 ("Lite" = trimmed, SDL2-only; probably lacks
+  the uaelib host-shell trap family sel. 88-97).
+- Boot: init=/init -> /bin/busybox; rootfs /dev/nandb (ext4, RO).
+
+2. BOOT PROCESS
+---------------
+- /etc/init.d: rcS, rcK, S01seedrng, S10udev, S99skyline.
+- S99skyline starts the "skyline" startup service.
+- Then the UI (carousel) and the layer that launches the emulator come up.
+
+3. KEY PROCESSES AND THEIR ROLES
+--------------------------------
+- manhattan  = carousel / UI. Composes the command line (argv) and the
+  ENVIRONMENT (env) for amiberry, reads the whdbooter config, scans entries from
+  the USB stick (.lha, .hdf). It sets EXTERNAL_FILES_DIR and SDCARD in the
+  child's env.
+- skyline     = startup service.
+- privhelperd = privileged root daemon (socket /tmp/amiprivd_sock, pid
+  /tmp/amiprivd.pid, 18 kB). Mounts the USB stick (udev+blkid) at
+  /tmp/mnt/usb0..2, mounts nandb, chroots into /emulator, setuid/setgid and
+  execve amiberry. It has NO setenv - it passes the env through (receiving it
+  from manhattan). (Recon suggested it also prepares loop devices for its own
+  mounts; this is unconfirmed, and note that loop-mounting a FILE from the
+  Potion1 native context did not work - see the loopback caveat in section 5.)
+- amiberry    = the emulator; runs INSIDE the /emulator chroot.
+- NOTE: we do not touch the stock carousel (RO rootfs + manifest.dat checksums).
+
+4. HOW AMIBERRY IS LAUNCHED
+---------------------------
+- Example (AGS), simplified command line:
+  privhelperd -c /emulator -r /usr/bin/amiberry
+     -W dh0:/tmp/mnt/usb0/AGS/Amiga Game Selector.hdf
+     -s amiberry.<keys>... -s amiberry.ignore_gui=yes --model A1200R310
+     --config-overlay /tmp/mnt/usb0/AGS/Amiga Game Selector.cfg ...
+- privhelperd: -c /emulator (chroot), -r /usr/bin/amiberry (program).
+- amiberry env (verified): EXTERNAL_FILES_DIR=/usr/share/amiberry,
+  SDCARD=/tmp/mnt/usb0/THEA1200. NO HOME.
+- amiberry cwd = /emulator/tmp (writable tmpfs).
+- When a .hdf entry is chosen, the carousel boots it via -W dh0:<hdf> + applies
+  the matching .cfg as --config-overlay. This is the mechanism that WORKS on the
+  A1200.
+
+5. MOUNTS (from recon of /proc/mounts)
+--------------------------------------
+- /                         = /dev/nandb  ext4  RO
+  (ro,noatime,nodiratime,nobarrier,noauto_da_alloc,errors=remount-ro)
+- /emulator/usr/lib         = bind nandb  (RO)
+- /emulator/usr/share       = bind nandb  (RO)
+- /tmp, /run, /emulator/tmp = tmpfs (RW, non-persistent - RAM)
+- /tmp/mnt/usb0             = /dev/sda1  exfat
+  (rw,sync,nosuid,nodev,NOEXEC,noatime,uid=1000,gid=1000,fmask=0022,dmask=0022,
+   iocharset=utf8,errors=remount-ro)
+- CONCLUSIONS:
+  * The USB stick is writable (rw) but NOT executable (noexec) -> hence copying
+    the .so to /tmp. Removing noexec: mount -o remount,exec /tmp/mnt/usb0
+    (confirmed). A stick formatted ext4 mounts without noexec.
+  * The rootfs is RO, but remount,rw / works (a one-time NAND write is possible).
+  * A file write to nandb via the ext4 driver does not go beyond that partition
+    (no risk of touching nanda/nandc).
+  * LOOPBACK: mounting a file-backed image (e.g. a .sqxz) via a loop device
+    FAILED from the Potion1 context, with "Inappropriate ioctl for device"
+    (ENOTTY) from losetup / mount -o loop. This is a LOOP issue, NOT a
+    filesystem one: SquashFS itself IS supported (it is in /proc/filesystems,
+    and the official firmware uses SquashFS too). /dev/loop* nodes exist but
+    /lib/modules has no loop.ko; the cause is unconfirmed (loop absent from
+    this build, or present but unusable from our context). Note: a SquashFS can
+    be mounted DIRECTLY from a partition without loop, so the firmware using
+    SquashFS does not prove loop is available. Not needed by this softmod.
+
+6. CHROOT /emulator - STRUCTURE
+-------------------------------
+- Minimal chroot: /emulator/usr/bin contains essentially only amiberry.
+- /emulator/usr/lib, /emulator/usr/share = bind-mounts of the real nandb (RO).
+- /emulator/tmp = tmpfs (RW). There amiberry keeps, among others, the portable
+  amiberry.ini (/tmp/amiberry/amiberry.ini) and the log (/tmp/amiberry.log, when
+  enabled).
+- From the native root we escape the chroot (payload) onto the real system,
+  where /emulator, /redquark, /bin, /sbin etc. are visible.
+
+7. AMIBERRY - CONFIGURATION AND MODES
+-------------------------------------
+- Portable mode active (amiberry.ini in /tmp/amiberry) - it sets paths to the
+  startup-path, BUT the plugins dir still comes from EXTERNAL_FILES_DIR
+  (precedence).
+- Global amiberry.conf (/usr/share/amiberry/conf/): plugins_dir=
+  /usr/share/amiberry/plugins/, path=/usr/share/amiberry, config_path=...
+- Default GUI key: F12 (default_open_gui_key=F12). The built-in keyboard has
+  F1-F10, so F12 needs a USB keyboard; in our .cfg we set F9.
+- native_code=true from .uae/.cfg IS honored (the uaenative gate works). The
+  PATH keys from a per-session config are NOT (see part 1, point 8).
+
+8. NAND LAYOUT / resources.bod / manifest.dat
+---------------------------------------------
+- nanda (boot), nandb (rootfs RO), nandc/UDISK (declared, inactive here).
+- /usr/share/manhattan/resources.bod (~264 MB): an RGL ".bod" container. It
+  holds at least carousel graphics, thumbnails/covers and metadata; we have NOT
+  verified it contains ONLY those, so it may hold more. The built-in games are
+  not under /usr/share, and their true location is UNRESOLVED - see the NAND
+  size caveat in part 1 (nandc is likely too small to hold a ~150-200 MB title).
+- manifest.dat: checksums of manhattan, privhelperd, amiberry, resources.bod ->
+  integrity. Do not modify these files.
+
+9. THE WHDLOAD PACKAGE AND THE CAROUSEL (HOW IT FINDS CONTENT)
+-------------------------------------------------------------
+- The THEA1200/ folder (shipped by RGL): whdboot (the WHDLoad binary,
+  boot-data.zip, game-data/whdload_db.xml ~8.3 MB / 10706 entries, Kickstarts/).
+- Ways to launch content from the USB stick:
+  * .lha (a WHDLoad game) matched against whdload_db.xml; an optional override
+    <name>_ol.uae next to it (same base name).
+  * .hdf + <name>.cfg (the AGS model) - WORKS on the A1200 (our softmod goes
+    this way).
+  * the Pandory model (0-byte .LHA + _ol.uae, dir-boot) - does NOT work on the
+    A1200.
+
+10. SCREEN / GPU / INPUT - FOR THE "NATIVE QUAKE" PLAN
+------------------------------------------------------
+- fb0 (+ fb1-7) and Mali are held by manhattan and amiberry; input event* as
+  above.
+- For a native program (e.g. Quake) to draw, the screen must be taken over:
+  KILL amiberry to free fb0 + Mali + input, and start the game.
+- ON EXIT (UPDATED): an earlier assumption here was that the console had to be
+  rebooted afterwards. That is SUPERSEDED: freezing manhattan with SIGSTOP for
+  the duration of the game and resuming it with SIGCONT on exit gives a clean
+  return to the carousel, no reboot (confirmed in practice). Reboot remains a
+  safe fallback.
+- Two render paths:
+  * software -> straight to /dev/fb0 (mmap + blit) - needs no GPU; the H6 (A53)
+    can carry software Quake. LOWEST RISK (first shot).
+  * GLQuake -> via Mali (GLES) - hardware 3D (impossible under Amiga emulation),
+    but needs the Mali userspace (libMali/EGL/GLESv2) and the right EGL platform.
+- Input: evdev from /dev/input/event1 (built-in keyboard) / event0 (pad).
+- Audio: ALSA (card 0) - optional for a first demo.
+
+11. RESOLVED BY DIAGNOSTIC B (screen/GPU/libs/input)
+----------------------------------------------------
+Summary of the stage-B reconnaissance. (The raw dumps are archived separately
+and are NOT part of this repository.)
+- SCREEN: the Allwinner DISP engine (/dev/disp, 253,0) + framebuffers fb0..fb7.
+  fb0 = 1280x720, 32 bpp, double-buffered (virtual 1280x1440), rgba 8/8/8/8.
+  HDMI output. NO DRM/KMS node (no /dev/dri) -> the GL path = EGL on fbdev (Mali
+  fbdev), not KMS/GBM.
+- GPU/GLES: libmali.so (3.5 MB Mali-T720 blob) + symlinks libEGL.so,
+  libGLESv2.so, libGLESv1_CM.so, libGLES2.so -> libmali.so; plus libmalifb.so
+  (Mali-fbdev integration). => hardware OpenGL ES is available natively.
+- SDL2: libSDL2-2.0.so.0.10.0 (+ SDL2_image, SDL2_ttf). ALSA: libasound.so.2.
+  libpng, libstdc++, libpthread - present. => easy porting (SDL2+GLES+audio).
+- INPUT (confirmed by-id): event1 = built-in A1200 keyboard, event0 = THEGamepad
+  (js0), event5 = THEMouse, event3/4 = Logitech (USB).
+- AMIBERRY (PID 1085) holds: fb0..fb7 (fd 16-23), /dev/input/event0..6, and
+  /dev/mali0 (owned by the emulator). => SCREEN TAKEOVER: kill amiberry ->
+  frees fb0-7 + mali0 + input. For a clean return to the carousel afterwards,
+  freeze manhattan (SIGSTOP) during the game and resume it (SIGCONT) on exit -
+  no reboot needed (confirmed).
+- BINARIES: userland = busybox only (no retroarch/quake/python on the rootfs) ->
+  we supply the Quake binary ourselves (build armhf vs lift from Pandory).
+- MEMORY: ~145 MB free with amiberry running; more after killing it.
+
+12. COMMUNITY QUESTIONS (relayed) + ANSWERS
+-------------------------------------------
+Q: Can the real CPU and GPU clocks be read through this mod?
+A: YES - with a native root shell, from sysfs:
+   - CPU (4x Cortex-A53): /sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq
+     and scaling_available_frequencies / scaling_max_freq; also /proc/cpuinfo.
+   - GPU (Mali): /sys/class/devfreq/*/cur_freq (+ available_frequencies).
+   - Temperatures: /sys/class/thermal/*/temp.
+   (The stage-B diagnostic script dumps exactly these values.)
+
+Q: Does the mod give full access to the flash memory?
+A: To the ROOTFS - in practice yes. That is /dev/nandb (ext4), RO by default, but
+   mount -o remount,rw / allows writing (that is how the payload is installed).
+   BUT: the UDISK partition (/dev/nandc) is NOT exposed by the NAND driver in
+   this firmware (the kernel registers only nanda and nandb). It was assumed to
+   hold the built-in games, but that is unconfirmed and the partition math casts
+   doubt on it (see part 1). So: full access to the rootfs; to the hidden UDISK
+   - not yet (it needs deeper work on the driver/boot), and where the built-in
+   games actually live remains an open question.
+================================================================

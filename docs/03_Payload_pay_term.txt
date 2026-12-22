@@ -1,0 +1,47 @@
+===============================================================================
+ POTION1 / THE A1200  -  DOCUMENT 03
+ The native payload: pay-linux-arm.so (uaenative plugin "pay")
+ (documentation only - the source is payload/pay_term.c in this repo)
+===============================================================================
+
+WHAT IT IS
+  The native ARM Linux shared object that THE A1200's Amiberry loads through
+  uaenative.library. dlopen'ing it runs uni_init; the 68k loader "term"
+  (doc 04) then calls its exported functions to run an interactive ROOT shell.
+
+  Source : payload/pay_term.c
+  Binary : payload/bin/pay-linux-arm.so (also embedded in amiga/Potion1 Softmod.hdf)
+
+EXPORTS (resolved by uaenative)
+  uni_init   runs at load; returns 0 (OK).
+  t_open     starts /bin/sh under a PTY as root. The shell is forked in a CHILD
+             that escapes the emulator chroot; the PTY master is handed back to
+             Amiberry via SCM_RIGHTS, so Amiberry's own root is left intact.
+  t_write    A1 = Amiga buffer, D1 = len -> write to the PTY; returns the count.
+  t_read     A1 = Amiga buffer, D1 = max -> read from the PTY (non-blocking):
+             >0 = bytes, 0 = no data, -1 = EOF (shell exited).
+  t_close    closes the PTY.
+  uni_resolve is a GLOBAL pointer patched by uaenative at load time; it maps an
+  Amiga-side address (u->a1) to a host pointer. Without it t_write/t_read
+  return -1.
+
+HOW IT IS BUILT (armhf, hard-float, glibc)
+  See payload/build_payload.sh. The compile command is:
+      arm-linux-gnueabihf-gcc -shared -fPIC -O2 -marm -mfloat-abi=hard \
+        -mfpu=vfpv3-d16 -Wl,-z,noexecstack -Wl,--build-id=none \
+        -o pay-linux-arm.so pay_term.c
+  Result: ELF 32-bit ARM EABI5, hard-float, interpreter /lib/ld-linux-armhf.so.3,
+  NEEDED libc.so.6, requires <= GLIBC_2.34. Verify the export with:
+      arm-linux-gnueabihf-readelf -sW pay-linux-arm.so | grep uni_init
+
+NOTES
+  - The base name must be "pay" (file pay-linux-arm.so) - that is what uaenative
+    looks up.
+  - The chroot escape and the shell run only in the CHILD; Amiberry's parent
+    process is untouched, and the shell reparents to init after t_open returns.
+  - An earlier/alternative payload only wrote a /proc reconnaissance dump; the
+    terminal payload documented here is the one the loader uses.
+
+  (This document intentionally does NOT embed the full C source - read the
+  up-to-date source at payload/pay_term.c so the two can never drift apart.)
+===============================================================================

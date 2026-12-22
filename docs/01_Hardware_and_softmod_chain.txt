@@ -1,0 +1,181 @@
+================================================================
+  THE A1200 - PART 1: HARDWARE AND THE POTION1 SOFTMOD CHAIN
+  (knowledge note; as of 2026-12-19)
+================================================================
+
+1. DEVICE AND SoC
+-----------------
+- Console: THE A1200 (Retro Games Ltd), firmware 1.0.0 "boson".
+- SoC: Allwinner H6 (sun50iw6p1), 4x ARM Cortex-A53 (64-bit core).
+- GPU: Mali-T720 (dmesg: "mali gpu: GPU identified as 0x0720 r1p1"), driver
+  mali_kbase.ko; devfreq at /sys/class/devfreq/gpu.
+- RAM: 512 MB (MemTotal ~482 MB). Hostname: redquarksix.
+- CLOCKS (diag B, governor=performance). Distinguish three things: the
+  frequency TABLE in the driver, the value the governor REQUESTS, and the REAL
+  silicon clock under load. We read the first two; the third is not verified.
+  * CPU 4x A53: available table 480/648/816/888/1080/1320/1488/1800 MHz;
+    scaling_cur_freq read 1488 MHz. NOTE: scaling_cur_freq may reflect the last
+    frequency the driver REQUESTED, not necessarily the real clock under load
+    (see kernel cpufreq docs). 1800 MHz is only a table entry, NOT a confirmed
+    stable operating point of this console - treat the top bin as "advertised".
+  * GPU Mali-T720: 624 MHz reported (max 624; table 216..624 MHz).
+  * DRAM: 924 MHz. Temperatures: CPU ~41C, GPU ~39C (cool).
+- androidboot.hardware=sun50iw6p1 (Allwinner BSP, Android layer in cmdline).
+
+2. MEMORY (RAM / NAND / PARTITIONS)
+-----------------------------------
+- NAND: ~512 MB SLC.
+- Partitions (from cmdline: partitions=boot@nanda:rootfs@nandb:UDISK@nandc):
+  * nanda  = boot (u-boot/kernel), ~16 MB.
+  * nandb  = rootfs (ext4, mounted RO), ~427 MB partition; filesystem ~383 MB
+             on it, of which ~88 MB free.
+  * nandc  = UDISK - DECLARED in cmdline, but the NAND driver only registered
+             nanda and nandb; nandc is NOT exposed or mounted here (mknod 93,32
+             + mount -> ENXIO).
+- /proc/partitions: nanda 16384, nandb 437248 (no nandc).
+- WHERE ARE THE BUILT-IN GAMES? UNRESOLVED (does not affect the softmod). We
+  earlier assumed they sit on UDISK/nandc, but the arithmetic is suspect: if the
+  NAND is 512 MiB, then 512 - 16 (nanda) - 427 (nandb) leaves only ~69 MiB gross
+  for nandc - too little for a CD32 title (~150-200 MB) unless heavily
+  compressed. Also /usr/share/manhattan/resources.bod (~264 MB, see part 2) has
+  NOT been verified to contain only graphics/metadata and could hold more - it
+  might even be a SquashFS image (the firmware does use SquashFS) mounted for
+  its assets/games. So the true location of the built-in games is not settled.
+
+3. KERNEL AND USERLAND (ABI, TOOLCHAIN)
+---------------------------------------
+- Kernel: Linux 3.10.65, aarch64 (Allwinner BSP, Linaro GCC 4.9.3),
+  SMP PREEMPT, built 2026-08-20 (root@rgl-towers).
+- cmdline: console=ttyS0,115200, root=/dev/nandb, init=/init (-> /bin/busybox).
+- USERLAND: 32-bit ARM armhf (hard-float, EABI5), glibc (symbols up to
+  GLIBC_2.38), Buildroot GCC 13.4.0. Interpreter: /lib/ld-linux-armhf.so.3.
+- ABI CONCLUSION: the CPU core is 64-bit, but userland is 32-bit (AArch32 layer).
+  * userland programs -> armhf (arm-linux-gnueabihf).
+  * kernel modules .ko -> aarch64 (3.10.65).
+- This explains error 0x70000006 (COULD_NOT_OPEN_LIBRARY) of an earlier .so:
+  it was aarch64, but it must be armhf.
+
+4. KERNEL MODULES / NETWORK
+---------------------------
+- /lib/modules/3.10.65 contains ONLY 3 modules:
+  mali_kbase.ko, nand.ko, rgl-gpiokey.ko.
+- squashfs is BUILT IN (it appears in /proc/filesystems), not a module. There
+  is no loop.ko here - relevant to the unresolved loop-mount question (see
+  part 2, section 5): file-backed loop mounts of a .sqxz failed in our tests,
+  cause unconfirmed.
+- No usbnet / r8152 / asix / cdc_ether (neither built-in nor as .ko).
+- No physical network: only the lo interface. A USB-Ethernet dongle would need
+  a matching aarch64 module for this exact kernel.
+
+5. INPUT / OUTPUT (FRAMEBUFFER / INPUT / AUDIO)
+-----------------------------------------------
+- Framebuffer: fb0-fb7 (8 of them). fb0 is shared, held by manhattan and
+  amiberry. Mali = GPU (malifb = Mali framebuffer / fbdev).
+- Input (/dev/input):
+  * event0 = THEGamepad
+  * event1, event2 = Retro Games A1200 KeyBoard (the console's BUILT-IN keyboard)
+  * event3, event4 = Logitech (external PC keyboard)
+  * event5 = THEMouse
+  * event6 = power
+  IMPORTANT: the built-in keyboard shows up in Linux as event1 -> native code
+  can read it WITHOUT a PC keyboard. (The "F10 only" limit applies only to the
+  Amiberry GUI hotkey, not to the Linux level.)
+- Audio: /etc/asound.conf - default PCM (plug->dmixer) on hw card 0 dev 0
+  (S16_LE 44100) = built-in audio (HDMI/I2S); softvol "Master" on card 1.
+  NOTE: the ALSA "plug" layer auto-resamples, so a client asking for 48000 Hz
+  (e.g. DarkPlaces, see doc 03) is converted to the mixer's 44100 Hz - not a
+  conflict, just a small resample cost.
+
+6. POTION1 SOFTMOD - GOAL AND CHAIN
+-----------------------------------
+- Goal: an interactive, native Linux ROOT shell, launched cleanly from a USB
+  stick, with no (or minimal) NAND modification.
+- Vector: Amiberry-Lite 5.8.10 (core 5.8.10; GetVersion = 0x0508000A), the
+  uaenative library + the native_code=true gate.
+- Chain:
+  1) AGS or our HDF launches amiberry with native_code=true.
+  2) The 68k loader "term" opens uaenative.library and calls open_library("pay").
+  3) uaenative looks for pay-linux-arm.so in its search directories and does a
+     dlopen -> executes the exported uni_init (native armhf code).
+  4) the payload escapes the chroot, forkpty /bin/sh as root; the PTY master is
+     handed back to amiberry via SCM_RIGHTS; a RAW: window (Topaz) bridges I/O.
+  -> result: a native Linux root shell in an Amiga-style window.
+
+7. COMPONENTS
+-------------
+- pay-linux-arm.so (12432 B): armhf hard-float payload (glibc), exports uni_init;
+  pay_term.c = launch /bin/sh under a PTY + chroot escape. Built with
+  arm-linux-gnueabihf-gcc. This is the WORKING version (returned handle
+  0x80000000).
+- term (68k hunk): the loader; opens RAW: + uaenative, bridges keyboard<->output;
+  it self-copies PROGDIR:pay-linux-arm.so -> TMP: (/tmp). Source: term.s (see
+  homebrew doc section 13.6) + added: the self-copy and the open_library check.
+- waitkey (68k hunk, custom): waits for ENTER (Read 1 byte from Input() via
+  dos.library). Hand-built, packed as an Amiga HUNK.
+
+8. THE PLUGIN SEARCH GATE (uni) - WHAT WORKS / WHAT DOESN'T
+----------------------------------------------------------
+- By default (without opening the GUI) uaenative searches EXACTLY 3 directories
+  (from the log):
+  * /usr/share/amiberry/
+  * /usr/share/amiberry/plugins/
+  * /usr/lib/amiberry/
+  All on the RO rootfs.
+- Opening the Amiberry GUI -> Paths -> set "Plugins path" = /tmp adds /tmp
+  (writable tmpfs) to the search -> then a .so in /tmp loads. This is the ONLY
+  working runtime path without a NAND write.
+- GUI KEY: Amiberry's default GUI hotkey is F12, but the built-in A1200 keyboard
+  only has F1-F10, so F12 is unreachable without a USB keyboard. Our config
+  (doc 05) therefore remaps it to F9 (default_open_gui_key=F9 /
+  amiberry.open_gui=F9). So in practice: press F9 to reach Paths.
+- DO NOT work / unreachable:
+  * plugins_dir in .uae / overlay (bare name and with the amiberry. prefix) -
+    ignored.
+  * selector 82 (cfgfile_uaelib_modify) - inert in this build.
+  * logfile_path from the overlay - also ignored.
+  * the AMIBERRY_PLUGINS_DIR variable - set by manhattan (RO rootfs), not
+    reachable from USB.
+  * portable mode (startup path /tmp/amiberry) - not searched, because
+    EXTERNAL_FILES_DIR=/usr/share/amiberry takes precedence.
+- Conclusion: either open the GUI (F9) each boot to set the path, or place the
+  payload in one of the 3 RO directories (= a one-time NAND write, per-console;
+  see section 9).
+
+9. PERMANENT INSTALL (softmod.sh / NAND)
+----------------------------------------
+- softmod.sh: adds pay-linux-arm.so to /usr/lib/amiberry (a directory uni
+  searches by default). Steps: free-space check -> mount -o remount,rw / -> cp
+  -> sync -> mount -o remount,ro / -> verification.
+- This is a per-console write (not "for everyone from USB"), but: we add ONE
+  file, we do not modify configs or binaries; manifest.dat does not cover the
+  new file in that directory; the operation is reversible (rm).
+- CONFIRMED: mount -o remount,rw / works; USB can be remounted exec
+  (mount -o remount,exec /tmp/mnt/usb0).
+- RUN IT (from the native root shell opened by "term"), the script lives on the
+  USB stick:
+      sh /tmp/mnt/usb0/Potion1/softmod.sh
+  (It must run on the REAL system, i.e. after the payload's chroot escape - the
+  script checks for /emulator and /redquark and refuses if it looks chrooted.)
+- UNDO IT LATER (remove the file and return the rootfs to read-only), one line:
+      mount -o remount,rw / && rm -f /usr/lib/amiberry/pay-linux-arm.so && sync && mount -o remount,ro /
+
+10. DISTRIBUTION (WHAT WORKS ON THE A1200)
+------------------------------------------
+- WORKS: a bootable HDF + an associated .cfg (the AGS model). Our package:
+  "Potion1 Softmod.hdf" (contains term, waitkey, pay, S/Startup-Sequence) +
+  "Potion1 Softmod.cfg" (native_code=true, open GUI = F9, mount TMP:->/tmp).
+  The carousel shows the .hdf as an entry and boots it like AGS.
+- DOES NOT work on the A1200: the Pandory model (0-byte .LHA + <name>_ol.uae with
+  dir-boot). It ends in an empty Amiga shell with no commands (Pandory500 had the
+  same symptom on the A1200). A dir-mount does not get a clean ROM boot; an HDF
+  hardfile does.
+
+11. BUILD TOOLCHAIN
+-------------------
+- Payload .so (armhf): arm-linux-gnueabihf-gcc -shared -fPIC -O2 -marm
+  -mfloat-abi=hard -mfpu=vfpv3-d16 ... exports uni_init.
+- 68k programs (hunk, no relocations, PC-relative only): m68k-linux-gnu-as
+  -m68020 + m68k-linux-gnu-objcopy -O binary -j .text + custom packing into a
+  HUNK (0x3F3 header / 0x3E9 code / 0x3F2 end) in Python.
+- HDF images: amitools (xdftool) - create / format ffs / write / boot install.
+================================================================

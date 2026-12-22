@@ -1,0 +1,50 @@
+===============================================================================
+ POTION1 / THE A1200  -  DOCUMENT 04
+ The Amiga 68k loader: "term"
+ (documentation only - the source is loader/term.s in this repo)
+===============================================================================
+
+WHAT IT IS
+  A 68k front-end that bridges an Amiga RAW: console window (Topaz font) to the
+  native /bin/sh provided by the payload (doc 03), through the "pay" uaenative
+  plugin. It is the Potion1 equivalent of Pandory's host-rum.adf trigger.
+
+  Source       : loader/term.s
+  Built binary : loader/bin/term (the exact binary inside amiga/Potion1 Softmod.hdf)
+  Helper       : loader/bin/waitkey (tiny hand-assembled 68k ENTER-wait helper;
+                 binary only, used by the HDF Startup-Sequence)
+
+WHAT IT DOES (in order)
+  1. OpenLibrary("dos.library").
+  2. Self-copy PROGDIR:pay-linux-arm.so -> TMP:pay-linux-arm.so (so the plugin
+     sits on a writable, exec-capable tmpfs path that the GUI "Plugins path"=/tmp
+     can load; pairs with the config mount TMP: -> /tmp, see doc 05).
+  3. Open a RAW: window and print the banner.
+  4. OpenLibrary("uaenative.library"); open_library("pay"); resolve
+     t_open / t_write / t_read / t_close.
+  5. t_open -> start the shell; then loop: keyboard char -> t_write, and
+     t_read -> window. On EOF print "shell closed" and clean up.
+  Register map: a5=DOSBase, a4=uaenative, d6=window, d4=t_write, d5=t_read.
+
+HOW IT IS BUILT (68k HUNK, no relocations)
+  See loader/build_loader.sh:
+      m68k-linux-gnu-as -m68020 term.s -o term.o
+      m68k-linux-gnu-objcopy -O binary -j .text term.o term.bin
+      python3 hunkpack.py term.bin bin/term
+  term.s is PC-relative only, so the output needs no relocations and is packed
+  as a single-CODE-hunk AmigaOS executable by loader/hunkpack.py
+  (HUNK_HEADER 0x3F3 / HUNK_CODE 0x3E9 / HUNK_END 0x3F2).
+  (binutils-m68k-linux-gnu provides as/objcopy.)
+
+GOTCHAS
+  - The banner exceeds 127 bytes, so it is loaded with move.l (not moveq, whose
+    range is only -128..127).
+  - The RAW: window title must NOT contain '/' - console.device treats '/' in
+    the RAW: spec as a field separator (so the support URL lives in the banner
+    text, not the title).
+  - open_library success returns a handle 0x8xxxxxxx (negative as signed); a
+    value >= 0 means failure ("plugin 'pay' not found").
+
+  (This document intentionally does NOT embed the full assembler source - read
+  the up-to-date source at loader/term.s.)
+===============================================================================

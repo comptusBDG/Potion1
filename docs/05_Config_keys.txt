@@ -1,0 +1,48 @@
+===============================================================================
+ POTION1 / THE A1200  -  DOCUMENT 05
+ The Amiberry config: Potion1 Softmod.cfg - key settings explained
+ (the full file is amiga/Potion1 Softmod.cfg in this repo)
+===============================================================================
+
+WHAT IT IS
+  The Amiberry config overlay loaded with the Potion1 carousel entry (paired
+  with amiga/Potion1 Softmod.hdf, whose Startup-Sequence runs the 68k "term").
+  This document explains ONLY the keys that matter for the mod; for the complete
+  file (display/CPU/chipset/sound tuning for an A1200-class machine) read
+  amiga/Potion1 Softmod.cfg directly.
+
+THE KEYS THAT MAKE THE MOD WORK
+  native_code=true
+      Enables the uaenative native-plugin gate. Without it, the payload .so is
+      never dlopen'd. This is THE switch that allows native code at all.
+
+  amiberry.allow_host_run=true
+      Allows host-side execution. Set for parity with the native-code path.
+
+  default_open_gui_key=F9
+  amiberry.open_gui=F9
+      Remap the Amiberry GUI hotkey to F9. The default is F12, but the built-in
+      A1200 keyboard only has F1-F10, so F12 is unreachable without a USB
+      keyboard. F9 is used to reach Paths (e.g. to set "Plugins path"=/tmp on a
+      first run, before the payload is made permanent).
+
+  filesystem2=rw,DH1:TMP:/tmp,0
+  uaehf1=dir,rw,DH1:TMP:/tmp,0
+      Mount the host /tmp as the Amiga volume TMP:. The loader self-copies the
+      payload to TMP: (= /tmp, a writable, exec-capable tmpfs) so the plugin can
+      be loaded from there.
+
+  kickstart_rom_file=kick40068.A1200
+      A1200 Kickstart 3.1 - selects an A1200-class machine.
+
+MACHINE / DISPLAY (summary; see the file for exact values)
+  chipset=aga, cpu_type/cpu_model=68040, cpu_speed=max, JIT on; 1280x720 @ 50 Hz,
+  32-bit colour; AGA; stereo sound at 44100 Hz. These make it an A1200 at 720p;
+  none of them are required for the native-code mechanism itself.
+
+NOTE
+  The native Quake launchers (distributed separately) do NOT use this config at
+  runtime - they run after the payload has already given a native root shell.
+  This config is what brings the terminal / native-code path up in the first
+  place.
+===============================================================================
