@@ -1,0 +1,12 @@
+# build intermediates
+*.o
+*.bin
+loader/term.bin
+# third-party / not redistributable - deliberately kept OUT of this repo
+quake/
+*.sqxz
+pak0.pak
+libmali*.so
+# OS cruft
+.DS_Store
+Thumbs.db
